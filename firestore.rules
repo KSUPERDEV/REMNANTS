@@ -1,0 +1,243 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidNation(n) {
+      return n is string && (
+        n == 'alliance' ||
+        n == 'iron' ||
+        n == 'dominion' ||
+        n == 'gti' ||
+        n == 'haavk'
+      );
+    }
+
+    function isValidMap(m) {
+      return m is string && (
+        m == 'iron_crossing' ||
+        m == 'red_dunes' ||
+        m == 'frostbite_bay' ||
+        m == 'emerald_ring' ||
+        m == 'obsidian_strait'
+      );
+    }
+
+    function isValidMode(mode) {
+      return mode is string && (
+        mode == 'skirmish' ||
+        mode == '1v1' ||
+        mode == '2v2' ||
+        mode == 'ffa4' ||
+        mode == 'ffa8' ||
+        mode == 'custom'
+      );
+    }
+
+    function isValidTier(t) {
+      return t is string && (
+        t == 'Bronze' ||
+        t == 'Silver' ||
+        t == 'Gold' ||
+        t == 'Platinum' ||
+        t == 'Diamond' ||
+        t == 'Commander' ||
+        t == 'Supreme'
+      );
+    }
+
+    function isValidFps(f) {
+      return f is number && (f == 15 || f == 30 || f == 60 || f == 120);
+    }
+
+    function isValidPlayerProfile(data) {
+      return data.keys().hasAll([
+        'uid', 'callsign', 'nation', 'mmr', 'rankTier', 'wins', 'losses',
+        'matchesPlayed', 'favoriteMap', 'preferredFps', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'callsign', 'nation', 'mmr', 'rankTier', 'wins', 'losses',
+        'matchesPlayed', 'favoriteMap', 'preferredFps', 'updatedAt'
+      ]) &&
+      data.uid is string && data.uid == request.auth.uid && isValidId(data.uid) &&
+      data.callsign is string && data.callsign.size() >= 2 && data.callsign.size() <= 28 &&
+      isValidNation(data.nation) &&
+      data.mmr is number && data.mmr >= 0 && data.mmr <= 4000 &&
+      isValidTier(data.rankTier) &&
+      data.wins is number && data.wins >= 0 && data.wins <= 100000 &&
+      data.losses is number && data.losses >= 0 && data.losses <= 100000 &&
+      data.matchesPlayed is number && data.matchesPlayed >= 0 && data.matchesPlayed <= 200000 &&
+      isValidMap(data.favoriteMap) &&
+      isValidFps(data.preferredFps) &&
+      data.updatedAt == request.time;
+    }
+
+    function isValidPlayerPrivate(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt']) &&
+      data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt']) &&
+      data.uid is string && data.uid == request.auth.uid && isValidId(data.uid) &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+      data.createdAt is timestamp &&
+      data.updatedAt == request.time;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+        'uid', 'callsign', 'nation', 'mmr', 'rankTier', 'wins', 'losses', 'isPublic', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'callsign', 'nation', 'mmr', 'rankTier', 'wins', 'losses', 'isPublic', 'updatedAt'
+      ]) &&
+      data.uid is string && data.uid == request.auth.uid && isValidId(data.uid) &&
+      data.callsign is string && data.callsign.size() >= 2 && data.callsign.size() <= 28 &&
+      isValidNation(data.nation) &&
+      data.mmr is number && data.mmr >= 0 && data.mmr <= 4000 &&
+      isValidTier(data.rankTier) &&
+      data.wins is number && data.wins >= 0 && data.wins <= 100000 &&
+      data.losses is number && data.losses >= 0 && data.losses <= 100000 &&
+      data.isPublic is bool &&
+      data.updatedAt == request.time;
+    }
+
+    function isValidMatchResult(data) {
+      return data.keys().hasAll([
+        'ownerUid', 'mapId', 'mode', 'playerCount', 'nation', 'victory',
+        'mmrDelta', 'durationSec', 'unitsDestroyed', 'oreHarvested', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid', 'mapId', 'mode', 'playerCount', 'nation', 'victory',
+        'mmrDelta', 'durationSec', 'unitsDestroyed', 'oreHarvested', 'createdAt'
+      ]) &&
+      data.ownerUid is string && data.ownerUid == request.auth.uid && isValidId(data.ownerUid) &&
+      isValidMap(data.mapId) &&
+      isValidMode(data.mode) &&
+      data.playerCount is number && data.playerCount >= 1 && data.playerCount <= 8 &&
+      isValidNation(data.nation) &&
+      data.victory is bool &&
+      data.mmrDelta is number && data.mmrDelta >= -80 && data.mmrDelta <= 80 &&
+      data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400 &&
+      data.unitsDestroyed is number && data.unitsDestroyed >= 0 && data.unitsDestroyed <= 50000 &&
+      data.oreHarvested is number && data.oreHarvested >= 0 && data.oreHarvested <= 10000000 &&
+      data.createdAt == request.time;
+    }
+
+    function isValidReplay(data) {
+      return data.keys().hasAll([
+        'ownerUid', 'title', 'mapId', 'mode', 'seed', 'durationTicks',
+        'winnerName', 'playersJson', 'commandsJson', 'isPublic', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid', 'title', 'mapId', 'mode', 'seed', 'durationTicks',
+        'winnerName', 'playersJson', 'commandsJson', 'isPublic', 'createdAt'
+      ]) &&
+      data.ownerUid is string && data.ownerUid == request.auth.uid && isValidId(data.ownerUid) &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 64 &&
+      isValidMap(data.mapId) &&
+      isValidMode(data.mode) &&
+      data.seed is number && data.seed >= 0 && data.seed <= 2147483647 &&
+      data.durationTicks is number && data.durationTicks >= 1 && data.durationTicks <= 720000 &&
+      data.winnerName is string && data.winnerName.size() >= 1 && data.winnerName.size() <= 32 &&
+      data.playersJson is string && data.playersJson.size() >= 2 && data.playersJson.size() <= 4096 &&
+      data.commandsJson is string && data.commandsJson.size() >= 2 && data.commandsJson.size() <= 120000 &&
+      data.isPublic is bool &&
+      data.createdAt is timestamp;
+    }
+
+    match /playerProfiles/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if resource.data.mmr >= 0;
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) &&
+        isValidPlayerProfile(incoming()) && incoming().mmr == 1000 &&
+        incoming().wins == 0 && incoming().losses == 0 && incoming().matchesPlayed == 0;
+      allow update: if isVerified() && isOwner(userId) && isValidId(userId) &&
+        isValidPlayerProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        (incoming().mmr - existing().mmr) <= 80 &&
+        (existing().mmr - incoming().mmr) <= 80 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'callsign', 'nation', 'mmr', 'rankTier', 'wins', 'losses',
+          'matchesPlayed', 'favoriteMap', 'preferredFps', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isOwner(userId) && isValidId(userId);
+    }
+
+    match /playerPrivate/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) &&
+        isValidPlayerPrivate(incoming()) && incoming().createdAt == request.time;
+      allow update: if isVerified() && isOwner(userId) && isValidId(userId) &&
+        isValidPlayerPrivate(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+      allow delete: if isVerified() && isOwner(userId) && isValidId(userId);
+    }
+
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if resource.data.isPublic == true;
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) &&
+        isValidLeaderboardEntry(incoming()) && incoming().mmr == 1000 &&
+        incoming().wins == 0 && incoming().losses == 0;
+      allow update: if isVerified() && isOwner(userId) && isValidId(userId) &&
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().uid == existing().uid &&
+        (incoming().mmr - existing().mmr) <= 80 &&
+        (existing().mmr - incoming().mmr) <= 80 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'callsign', 'nation', 'mmr', 'rankTier', 'wins', 'losses', 'isPublic', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isOwner(userId) && isValidId(userId);
+    }
+
+    match /matchResults/{matchId} {
+      allow get: if isSignedIn() && isValidId(matchId) && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerified() && isValidId(matchId) && isValidMatchResult(incoming());
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(matchId) && existing().ownerUid == request.auth.uid;
+    }
+
+    match /replays/{replayId} {
+      allow get: if isValidId(replayId) && (existing().isPublic == true || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow list: if resource.data.isPublic == true || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isVerified() && isValidId(replayId) && isValidReplay(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if isVerified() && isValidId(replayId) && existing().ownerUid == request.auth.uid &&
+        isValidReplay(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'isPublic']);
+      allow delete: if isVerified() && isValidId(replayId) && existing().ownerUid == request.auth.uid;
+    }
+  }
+}

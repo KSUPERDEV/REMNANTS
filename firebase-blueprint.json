@@ -1,0 +1,112 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Public commander profile without PII, used for display and ranking.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callsign": { "type": "string", "minLength": 2, "maxLength": 28 },
+        "nation": { "type": "string", "enum": ["alliance", "iron", "dominion", "gti", "haavk"] },
+        "mmr": { "type": "number" },
+        "rankTier": { "type": "string", "enum": ["Bronze", "Silver", "Gold", "Platinum", "Diamond", "Commander", "Supreme"] },
+        "wins": { "type": "number" },
+        "losses": { "type": "number" },
+        "matchesPlayed": { "type": "number" },
+        "favoriteMap": { "type": "string", "enum": ["iron_crossing", "red_dunes", "frostbite_bay", "emerald_ring", "obsidian_strait"] },
+        "preferredFps": { "type": "number", "enum": [15, 30, 60, 120] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "callsign", "nation", "mmr", "rankTier", "wins", "losses", "matchesPlayed", "favoriteMap", "preferredFps", "updatedAt"]
+    },
+    "PlayerPrivate": {
+      "title": "PlayerPrivate",
+      "description": "Owner-only PII record separated from public commander profiles.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public ranked leaderboard row indexed by player UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callsign": { "type": "string", "minLength": 2, "maxLength": 28 },
+        "nation": { "type": "string", "enum": ["alliance", "iron", "dominion", "gti", "haavk"] },
+        "mmr": { "type": "number" },
+        "rankTier": { "type": "string", "enum": ["Bronze", "Silver", "Gold", "Platinum", "Diamond", "Commander", "Supreme"] },
+        "wins": { "type": "number" },
+        "losses": { "type": "number" },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "callsign", "nation", "mmr", "rankTier", "wins", "losses", "isPublic", "updatedAt"]
+    },
+    "MatchResult": {
+      "title": "MatchResult",
+      "description": "Immutable completed match history record for a player.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mapId": { "type": "string", "enum": ["iron_crossing", "red_dunes", "frostbite_bay", "emerald_ring", "obsidian_strait"] },
+        "mode": { "type": "string", "enum": ["skirmish", "1v1", "2v2", "ffa4", "ffa8", "custom"] },
+        "playerCount": { "type": "number" },
+        "nation": { "type": "string", "enum": ["alliance", "iron", "dominion", "gti", "haavk"] },
+        "victory": { "type": "boolean" },
+        "mmrDelta": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "unitsDestroyed": { "type": "number" },
+        "oreHarvested": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "mapId", "mode", "playerCount", "nation", "victory", "mmrDelta", "durationSec", "unitsDestroyed", "oreHarvested", "createdAt"]
+    },
+    "ReplayRecord": {
+      "title": "ReplayRecord",
+      "description": "Compact deterministic command replay record for playback in the Replay Theater.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "mapId": { "type": "string", "enum": ["iron_crossing", "red_dunes", "frostbite_bay", "emerald_ring", "obsidian_strait"] },
+        "mode": { "type": "string", "enum": ["skirmish", "1v1", "2v2", "ffa4", "ffa8", "custom"] },
+        "seed": { "type": "number" },
+        "durationTicks": { "type": "number" },
+        "winnerName": { "type": "string", "maxLength": 32 },
+        "playersJson": { "type": "string", "maxLength": 4096 },
+        "commandsJson": { "type": "string", "maxLength": 120000 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "title", "mapId", "mode", "seed", "durationTicks", "winnerName", "playersJson", "commandsJson", "isPublic", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/playerProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Public commander profiles (no PII)."
+    },
+    "/playerPrivate/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerPrivate" },
+      "description": "Owner-only private email and account metadata."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public ranked leaderboard sorted by MMR."
+    },
+    "/matchResults/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchResult" },
+      "description": "Completed match summaries owned by the recording player."
+    },
+    "/replays/{replayId}": {
+      "schema": { "$ref": "#/entities/ReplayRecord" },
+      "description": "Saved deterministic match replays."
+    }
+  }
+}

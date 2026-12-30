@@ -1,0 +1,6 @@
+{
+  "name": "REMNANTS",
+  "description": "Classic isometric real-time strategy game inspired by Red Alert 2 with base building, ore harvesting, 3 nations with unique special units, 5 maps, 1-8 player online matchmaking, rankings, leaderboard, match replays, and selectable 15/30/60/120 FPS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
