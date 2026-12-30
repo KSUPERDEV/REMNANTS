@@ -12,6 +12,8 @@ interface TitleScreenProps {
   onSelectFps: (fps: FpsLimit) => void;
   profile: PlayerProfile | null;
   authLoading: boolean;
+  authError?: string | null;
+  onDismissAuthError?: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
   onQuickStart: () => void;
@@ -29,6 +31,8 @@ export function TitleScreen({
   onSelectFps,
   profile,
   authLoading,
+  authError,
+  onDismissAuthError,
   onSignIn,
   onSignOut,
   onQuickStart,
@@ -106,6 +110,25 @@ export function TitleScreen({
           </button>
         )}
       </div>
+
+      {authError && (
+        <div
+          role="alert"
+          className="fixed top-16 right-5 sm:right-8 z-30 max-w-sm ra2-panel border-[#ef4444]/70 rounded px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-[#fecaca] shadow-xl"
+        >
+          <span className="flex-1 leading-relaxed">{authError}</span>
+          {onDismissAuthError && (
+            <button
+              type="button"
+              onClick={onDismissAuthError}
+              aria-label="ปิดข้อความแจ้งเตือน"
+              className="text-[#fca5a5] hover:text-white font-bold cursor-pointer px-1"
+            >
+              ×
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Left-third Title Lockup & Menu */}
       <main className="relative z-10 flex flex-col justify-center h-[calc(100dvh-110px)] max-w-xl px-6 sm:px-12 lg:px-16">

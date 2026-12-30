@@ -44,26 +44,57 @@ export class MultiplayerClient {
   socketId: string | null = null;
   connected = false;
   private shouldReconnect = false;
+  private reconnectAttempts = 0;
+  private reconnectTimer: number | null = null;
   private lastIdentity: { uid: string; name: string; nation: NationId; idToken: string } | null = null;
 
   setEvents(events: MultiplayerEvents) {
     this.events = events;
   }
 
+  private resolveWsUrl(): string {
+    const custom = import.meta.env.VITE_WS_URL as string | undefined;
+    if (custom && custom.trim()) {
+      const trimmed = custom.trim().replace(/\/+$/, '');
+      if (/^wss?:\/\//i.test(trimmed)) return trimmed.endsWith('/ws') ? trimmed : `${trimmed}/ws`;
+      if (/^https?:\/\//i.test(trimmed)) {
+        const wsBase = trimmed.replace(/^http/i, 'ws');
+        return wsBase.endsWith('/ws') ? wsBase : `${wsBase}/ws`;
+      }
+      return trimmed;
+    }
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}/ws`;
+  }
+
   connect(identity: { uid: string; name: string; nation: NationId; idToken: string }) {
     this.lastIdentity = identity;
     this.shouldReconnect = true;
+    this.reconnectAttempts = 0;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       this.send({ type: 'identify', ...identity });
       return;
     }
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${proto}//${window.location.host}/ws`;
-    const ws = new WebSocket(url);
+    this.openSocket();
+  }
+
+  private openSocket() {
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(this.resolveWsUrl());
+    } catch {
+      this.events.onError?.('ไม่สามารถสร้างการเชื่อมต่อ WebSocket ได้');
+      return;
+    }
     this.ws = ws;
 
     ws.onopen = () => {
       this.connected = true;
+      this.reconnectAttempts = 0;
       if (this.lastIdentity) this.send({ type: 'identify', ...this.lastIdentity });
     };
 
@@ -96,16 +127,29 @@ export class MultiplayerClient {
     ws.onclose = () => {
       this.connected = false;
       this.events.onClose?.();
-      if (this.shouldReconnect) {
-        window.setTimeout(() => {
-          if (this.shouldReconnect && this.lastIdentity) this.connect(this.lastIdentity);
-        }, 2500);
+      if (!this.shouldReconnect) return;
+      this.reconnectAttempts += 1;
+      if (this.reconnectAttempts > 3) {
+        this.shouldReconnect = false;
+        this.events.onError?.(
+          'เชื่อมต่อเซิร์ฟเวอร์ออนไลน์ไม่ได้ (โฮสต์แบบ static อย่าง Vercel ไม่รัน server.ts — ต้องตั้งค่า VITE_WS_URL ไปยังเซิร์ฟเวอร์ WebSocket)'
+        );
+        return;
       }
+      this.reconnectTimer = window.setTimeout(() => {
+        this.reconnectTimer = null;
+        if (this.shouldReconnect && this.lastIdentity) this.openSocket();
+      }, 2000);
     };
   }
 
   disconnect() {
     this.shouldReconnect = false;
+    this.reconnectAttempts = 0;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     this.ws?.close();
     this.ws = null;
     this.connected = false;

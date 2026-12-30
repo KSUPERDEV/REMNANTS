@@ -136,8 +136,36 @@ export function savePreferredFpsLocal(fps: FpsLimit) {
   }
 }
 
+export function getAuthErrorMessageTh(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return `โดเมน "${host}" ยังไม่ได้รับอนุญาตใน Firebase Auth กรุณาเพิ่มใน Firebase Console → Authentication → Settings → Authorized domains`;
+    case 'auth/popup-blocked':
+      return 'เบราว์เซอร์บล็อกหน้าต่างล็อกอิน Google กรุณาอนุญาต Pop-up แล้วลองใหม่';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'ยกเลิกการเข้าสู่ระบบด้วย Google';
+    case 'auth/operation-not-allowed':
+      return 'ยังไม่ได้เปิดใช้งาน Google Sign-In ใน Firebase Console';
+    case 'auth/network-request-failed':
+      return 'เชื่อมต่อเครือข่ายเพื่อเข้าสู่ระบบไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต';
+    case 'auth/invalid-api-key':
+      return 'ค่า API Key ของ Firebase ไม่ถูกต้อง';
+    default:
+      return code
+        ? `เข้าสู่ระบบ Google ไม่สำเร็จ (${code})`
+        : 'การเข้าสู่ระบบถูกยกเลิกหรือไม่สำเร็จ';
+  }
+}
+
 export async function signInCommander(): Promise<User | null> {
   const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
   const cred = await signInWithPopup(auth, provider);
   await ensurePlayerProfile(cred.user);
   return cred.user;

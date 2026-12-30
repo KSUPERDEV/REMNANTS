@@ -50,6 +50,7 @@ import {
   ensurePlayerProfile,
   fetchLeaderboard,
   fetchPublicReplays,
+  getAuthErrorMessageTh,
   loadLocalReplays,
   loadSavedFps,
   onAuthStateChanged,
@@ -149,6 +150,7 @@ export default function App() {
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
   profileRef.current = profile;
   const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardRow[]>([]);
   const [lbLoading, setLbLoading] = useState(false);
   const [replays, setReplays] = useState<ReplayData[]>([]);
@@ -528,19 +530,28 @@ export default function App() {
     });
   }, [launchMatch]);
 
-  // Title-screen Enter/Space handshake
+  // Title-screen Enter/Space handshake + layout-independent physical key controls (works with Thai & English keyboards)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (screenRef.current === 'title' && modal === 'none') {
-        if (e.key === 'Enter' || e.key === ' ') {
+        if (e.code === 'Enter' || e.code === 'Space' || e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           startSkirmish(lastMatchOptsRef.current);
         }
         return;
       }
       if (screenRef.current === 'playing') {
-        const key = e.key.toLowerCase();
-        if (e.key === 'Escape' || key === 'p') {
+        const code = e.code;
+        if (
+          code === 'ArrowUp' ||
+          code === 'ArrowDown' ||
+          code === 'ArrowLeft' ||
+          code === 'ArrowRight' ||
+          code === 'Space'
+        ) {
+          e.preventDefault();
+        }
+        if (e.key === 'Escape' || code === 'Escape' || code === 'KeyP') {
           if (rendererRef.current?.placementType) {
             rendererRef.current.placementType = null;
           } else if (isReplayRef.current) {
@@ -551,33 +562,36 @@ export default function App() {
           }
           return;
         }
-        if (key === 'm' && !e.repeat) {
+        if (code === 'KeyM' && !e.repeat) {
           setMuted((prev) => {
             soundEngine.setMuted(!prev);
             return !prev;
           });
           return;
         }
-        if (key === 'h' && !e.repeat) {
+        if (code === 'KeyH' && !e.repeat) {
           rendererRef.current?.focusOnPlayer(activePlayerIdRef.current);
         }
         // Use Q for Attack-Move and X for Stop so A/S stay dedicated to WASD camera panning
-        if (key === 'q' && !e.repeat && !isReplayRef.current) {
+        if (code === 'KeyQ' && !e.repeat && !isReplayRef.current) {
           attackMoveModeRef.current = !attackMoveModeRef.current;
           setAttackMoveMode(attackMoveModeRef.current);
         }
-        if (key === 'x' && !e.repeat && !isReplayRef.current && rendererRef.current) {
+        if (code === 'KeyX' && !e.repeat && !isReplayRef.current && rendererRef.current) {
           const ids = Array.from(rendererRef.current.selectedUnitIds);
           if (ids.length) {
             dispatchCommand({ cmd: 'stop_units', playerId: activePlayerIdRef.current, unitIds: ids });
           }
         }
-        keysRef.current.add(key);
-      } else if (screenRef.current === 'paused' && (e.key === 'Escape' || e.key.toLowerCase() === 'p')) {
+        keysRef.current.add(code);
+      } else if (screenRef.current === 'paused' && (e.key === 'Escape' || e.code === 'Escape' || e.code === 'KeyP')) {
         setAppScreen('playing');
       }
     };
-    const onKeyUp = (e: KeyboardEvent) => keysRef.current.delete(e.key.toLowerCase());
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysRef.current.delete(e.code);
+      keysRef.current.delete(e.key.toLowerCase());
+    };
     const clearKeys = () => keysRef.current.clear();
 
     window.addEventListener('keydown', onKeyDown);
@@ -682,13 +696,13 @@ export default function App() {
       const canvas = canvasRef.current;
 
       if (screenRef.current === 'playing' && sim && renderer && canvas) {
-        // Smooth camera pan via WASD / Arrow keys
+        // Smooth camera pan via physical WASD / Arrow keys (Thai & English layouts)
         const panSpeed = (520 / renderer.zoom) * rawDt;
         const keys = keysRef.current;
-        if (keys.has('w') || keys.has('arrowup')) renderer.camY -= panSpeed;
-        if (keys.has('s') || keys.has('arrowdown')) renderer.camY += panSpeed;
-        if (keys.has('a') || keys.has('arrowleft')) renderer.camX -= panSpeed;
-        if (keys.has('d') || keys.has('arrowright')) renderer.camX += panSpeed;
+        if (keys.has('KeyW') || keys.has('ArrowUp')) renderer.camY -= panSpeed;
+        if (keys.has('KeyS') || keys.has('ArrowDown')) renderer.camY += panSpeed;
+        if (keys.has('KeyA') || keys.has('ArrowLeft')) renderer.camX -= panSpeed;
+        if (keys.has('KeyD') || keys.has('ArrowRight')) renderer.camX += panSpeed;
         renderer.clampCamera();
 
         // Fixed-timestep simulation ticks (paused during hitstop or replay pause)
@@ -720,14 +734,16 @@ export default function App() {
           const dpr = fpsLimitRef.current <= 30 ? 1 : Math.min(1.5, rawDpr);
           const cw = canvas.clientWidth;
           const ch = canvas.clientHeight;
-          if (canvas.width !== Math.floor(cw * dpr) || canvas.height !== Math.floor(ch * dpr)) {
-            canvas.width = Math.floor(cw * dpr);
-            canvas.height = Math.floor(ch * dpr);
-          }
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            renderer.render(ctx, cw, ch);
+          if (cw > 0 && ch > 0) {
+            if (canvas.width !== Math.floor(cw * dpr) || canvas.height !== Math.floor(ch * dpr)) {
+              canvas.width = Math.floor(cw * dpr);
+              canvas.height = Math.floor(ch * dpr);
+            }
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+              renderer.render(ctx, cw, ch);
+            }
           }
 
           if (minimapRef.current) {
@@ -762,6 +778,7 @@ export default function App() {
 
   // Canvas pointer & touch interactions (select, box select, move/attack, pinch-zoom, two-finger pan)
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const middlePanRef = useRef<{ x: number; y: number } | null>(null);
   const touchPanRef = useRef<{ x: number; y: number; dist: number } | null>(null);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -776,6 +793,17 @@ export default function App() {
       multiTouchActiveRef.current = true;
       dragStartRef.current = null;
       renderer.dragBox = null;
+      return;
+    }
+
+    if (e.button === 1) {
+      e.preventDefault();
+      middlePanRef.current = { x: e.clientX, y: e.clientY };
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore unsupported pointer capture
+      }
       return;
     }
 
@@ -854,6 +882,11 @@ export default function App() {
     }
 
     if (e.button !== 0) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore unsupported pointer capture
+    }
     dragStartRef.current = { x: sx, y: sy };
     renderer.dragBox = { x1: sx, y1: sy, x2: sx, y2: sy };
   };
@@ -862,6 +895,13 @@ export default function App() {
     const canvas = canvasRef.current;
     const renderer = rendererRef.current;
     if (!canvas || !renderer) return;
+    if (middlePanRef.current) {
+      renderer.camX -= (e.clientX - middlePanRef.current.x) / renderer.zoom;
+      renderer.camY -= (e.clientY - middlePanRef.current.y) / renderer.zoom;
+      renderer.clampCamera();
+      middlePanRef.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
     const rect = canvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
@@ -875,15 +915,34 @@ export default function App() {
 
   const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
     activePointerIdsRef.current.delete(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
     if (activePointerIdsRef.current.size === 0) {
       multiTouchActiveRef.current = false;
     }
+    middlePanRef.current = null;
     dragStartRef.current = null;
     if (rendererRef.current) rendererRef.current.dragBox = null;
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     activePointerIdsRef.current.delete(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    if (middlePanRef.current && e.button === 1) {
+      middlePanRef.current = null;
+      return;
+    }
     const canvas = canvasRef.current;
     const renderer = rendererRef.current;
     const sim = simRef.current;
@@ -1043,6 +1102,7 @@ export default function App() {
 
   const handleSignIn = useCallback(async () => {
     setAuthLoading(true);
+    setAuthError(null);
     setMpError(null);
     try {
       const user = await signInCommander();
@@ -1054,8 +1114,11 @@ export default function App() {
           await connectOnlineAuthenticated(p, p.nation);
         }
       }
-    } catch {
-      setMpError('การเข้าสู่ระบบถูกยกเลิกหรือไม่สำเร็จ');
+    } catch (error) {
+      console.error('Google Sign-In failed:', error);
+      const msg = getAuthErrorMessageTh(error);
+      setAuthError(msg);
+      setMpError(msg);
     } finally {
       setAuthLoading(false);
     }
@@ -1118,6 +1181,8 @@ export default function App() {
           onSelectFps={handleChangeFps}
           profile={profile}
           authLoading={authLoading}
+          authError={authError}
+          onDismissAuthError={() => setAuthError(null)}
           onSignIn={() => void handleSignIn()}
           onSignOut={() => void signOutCommander()}
           onQuickStart={() => startSkirmish({ ...lastMatchOptsRef.current, nation })}

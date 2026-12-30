@@ -9,14 +9,18 @@ class SoundEngine {
 
   unlock() {
     if (this.muted) return;
-    if (!this.ctx) {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AC) return;
-      this.ctx = new AC();
-      this.createNoiseBuffer();
-    }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => undefined);
+    try {
+      if (!this.ctx) {
+        const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!AC) return;
+        this.ctx = new AC();
+        this.createNoiseBuffer();
+      }
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => undefined);
+      }
+    } catch {
+      // ignore blocked audio contexts so input handlers never abort
     }
   }
 
