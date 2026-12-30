@@ -367,4 +367,100 @@ test('harvester respects manual move orders, contextual refinery unload, and dis
   assert.equal(Math.floor(harv.targetY ?? -1), farY);
 });
 
+test('canPlaceBuilding rejects non-integer and NaN coordinates', () => {
+  const sim = new RemnantsSimulation({
+    mapId: 'iron_crossing',
+    mode: 'skirmish',
+    seed: 606,
+    players: makePlayers(2),
+    startingCredits: 5000,
+  });
+  const cy = sim.buildings.find((b) => b.playerId === 0 && b.type === 'cy')!;
+  assert.equal(sim.canPlaceBuilding(0, 'power', cy.tx + 4.5, cy.ty), false);
+  assert.equal(sim.canPlaceBuilding(0, 'power', Number.NaN, cy.ty), false);
+  assert.equal(sim.canPlaceBuilding(0, 'power', cy.tx + 4, Number.POSITIVE_INFINITY), false);
+  assert.equal(sim.canPlaceBuilding(0, 'power', cy.tx + 4, cy.ty), true);
+});
 
+test('combat units cannot attack allied units or buildings and engineers repair allies instead of capturing', () => {
+  const sim = new RemnantsSimulation({
+    mapId: 'iron_crossing',
+    mode: 'skirmish',
+    seed: 707,
+    startingCredits: 10000,
+    players: [
+      { id: 0, name: 'P1', nation: 'alliance', color: PLAYER_COLORS[0], team: 0, isAI: false, difficulty: 'normal', spawnIndex: 0 },
+      { id: 1, name: 'Ally', nation: 'iron', color: PLAYER_COLORS[1], team: 0, isAI: false, difficulty: 'normal', spawnIndex: 1 },
+      { id: 2, name: 'Enemy', nation: 'dominion', color: PLAYER_COLORS[2], team: 1, isAI: false, difficulty: 'normal', spawnIndex: 2 },
+    ],
+  });
+
+  const p0Rifle = sim.units.find((u) => u.playerId === 0 && u.type === 'rifle')!;
+  const allyUnit = sim.units.find((u) => u.playerId === 1 && u.type === 'rifle')!;
+  const allyCy = sim.buildings.find((b) => b.playerId === 1 && b.type === 'cy')!;
+
+  // Combat unit must reject attack_target on allied unit and building
+  assert.equal(
+    sim.applyCommand({ cmd: 'attack_target', playerId: 0, unitIds: [p0Rifle.id], targetId: allyUnit.id, targetKind: 'unit' }),
+    false
+  );
+  assert.equal(
+    sim.applyCommand({ cmd: 'attack_target', playerId: 0, unitIds: [p0Rifle.id], targetId: allyCy.id, targetKind: 'building' }),
+    false
+  );
+
+  // Even if an attack order somehow pointed at an ally, simulation clears it without dealing damage
+  const allyHpBefore = allyUnit.hp;
+  p0Rifle.x = allyUnit.x - 1;
+  p0Rifle.y = allyUnit.y;
+  p0Rifle.order = 'attack';
+  p0Rifle.targetEntityId = allyUnit.id;
+  p0Rifle.targetEntityKind = 'unit';
+  p0Rifle.fireCooldown = 0;
+  for (let i = 0; i < 15; i++) sim.step();
+  assert.equal(allyUnit.hp, allyHpBefore);
+  assert.equal(p0Rifle.targetEntityId, null);
+
+  // Repurpose a P0 rifle into an engineer adjacent to a damaged allied CY: must repair, never capture
+  allyCy.hp = Math.floor(allyCy.maxHp * 0.5);
+  p0Rifle.type = 'engineer';
+  p0Rifle.x = allyCy.tx + allyCy.size / 2;
+  p0Rifle.y = allyCy.ty + allyCy.size + 0.2;
+  assert.equal(
+    sim.applyCommand({ cmd: 'attack_target', playerId: 0, unitIds: [p0Rifle.id], targetId: allyCy.id, targetKind: 'building' }),
+    true
+  );
+  assert.equal(p0Rifle.order, 'capture');
+  for (let i = 0; i < 10; i++) sim.step();
+  assert.equal(allyCy.playerId, 1, 'engineer must never capture an allied building');
+  assert.equal(allyCy.hp, allyCy.maxHp, 'engineer should fully repair an allied building');
+});
+
+test('rifle unit fires immediately when standing within edge range of a 3x3 enemy building', () => {
+  const sim = new RemnantsSimulation({
+    mapId: 'iron_crossing',
+    mode: 'skirmish',
+    seed: 808,
+    players: makePlayers(2),
+  });
+  const rifle = sim.units.find((u) => u.playerId === 0 && u.type === 'rifle')!;
+  const enemyCy = sim.buildings.find((b) => b.playerId === 1 && b.type === 'cy')!;
+  const centerX = enemyCy.tx + enemyCy.size / 2;
+  const centerY = enemyCy.ty + enemyCy.size / 2;
+  const beforeHp = enemyCy.hp;
+
+  // Rifle range is 3.6; distance to center is 4.4 (> 3.6), distance to edge (~1.35 radius) is ~3.05 (<= 3.6)
+  rifle.x = centerX - 4.4;
+  rifle.y = centerY;
+  rifle.fireCooldown = 0;
+  assert.equal(
+    sim.applyCommand({ cmd: 'attack_target', playerId: 0, unitIds: [rifle.id], targetId: enemyCy.id, targetKind: 'building' }),
+    true
+  );
+
+  const startX = rifle.x;
+  sim.step();
+  assert.ok(Math.abs(rifle.x - startX) < 0.01, 'rifle should fire in place instead of walking closer');
+  for (let i = 0; i < 10; i++) sim.step();
+  assert.ok(enemyCy.hp < beforeHp, 'enemy CY should take damage from edge-range rifle');
+});

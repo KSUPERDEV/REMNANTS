@@ -575,6 +575,10 @@ export function EndMatchModal({
   unitsDestroyed,
   oreHarvested,
   mmrDelta,
+  missionTitle,
+  debriefText,
+  nextMissionLabel,
+  onNextMission,
   onWatchReplay,
   onPlayAgain,
   onTitle,
@@ -584,14 +588,32 @@ export function EndMatchModal({
   unitsDestroyed: number;
   oreHarvested: number;
   mmrDelta: number | null;
+  missionTitle?: string | null;
+  debriefText?: string | null;
+  nextMissionLabel?: string | null;
+  onNextMission?: (() => void) | null;
   onWatchReplay: () => void;
   onPlayAgain: () => void;
   onTitle: () => void;
 }) {
   const mins = Math.floor(durationSec / 60);
   const secs = String(durationSec % 60).padStart(2, '0');
+  const title = missionTitle
+    ? victory
+      ? `สำเร็จภารกิจ · ${missionTitle}`
+      : `ภารกิจล้มเหลว · ${missionTitle}`
+    : victory
+      ? 'ชัยชนะเด็ดขาด!'
+      : 'ฐานทัพถูกทำลาย';
+
   return (
-    <ModalFrame title={victory ? 'ชัยชนะเด็ดขาด!' : 'ฐานทัพถูกทำลาย'} onClose={onTitle}>
+    <ModalFrame title={title} onClose={onTitle}>
+      {debriefText && (
+        <div className="ra2-slot p-3.5 rounded mb-4 text-xs sm:text-sm text-[#e2e8f0] leading-relaxed">
+          {debriefText}
+        </div>
+      )}
+
       <div className="grid grid-cols-3 gap-2 mb-5 text-center">
         <div className="ra2-slot p-3 rounded">
           <div className="text-[10px] text-[#9aa5b1]">เวลา</div>
@@ -614,14 +636,34 @@ export function EndMatchModal({
       )}
 
       <div className="space-y-2.5">
-        <button
-          type="button"
-          data-start="true"
-          onClick={onPlayAgain}
-          className="w-full ra2-btn-primary py-3 rounded text-sm font-bold text-white cursor-pointer"
-        >
-          เล่นอีกครั้ง
-        </button>
+        {victory && nextMissionLabel && onNextMission ? (
+          <>
+            <button
+              type="button"
+              data-start="true"
+              onClick={onNextMission}
+              className="w-full ra2-btn-primary py-3 rounded text-sm font-bold text-white cursor-pointer"
+            >
+              {nextMissionLabel}
+            </button>
+            <button
+              type="button"
+              onClick={onPlayAgain}
+              className="w-full ra2-btn-secondary py-2.5 rounded text-sm font-bold text-white cursor-pointer"
+            >
+              เล่นภารกิจนี้ซ้ำ
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            data-start="true"
+            onClick={onPlayAgain}
+            className="w-full ra2-btn-primary py-3 rounded text-sm font-bold text-white cursor-pointer"
+          >
+            {missionTitle ? 'เริ่มภารกิจใหม่อีกครั้ง' : 'เล่นอีกครั้ง'}
+          </button>
+        )}
         <button
           type="button"
           onClick={onWatchReplay}

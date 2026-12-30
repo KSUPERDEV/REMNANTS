@@ -356,9 +356,9 @@ export function generateMap(mapId: MapId): MapData {
 }
 
 export function isWalkableTerrain(t: TileTerrain): boolean {
-  return t !== 'water' && t !== 'rock';
+  return Boolean(t) && t !== 'water' && t !== 'rock';
 }
 
 export function isBuildableTerrain(t: TileTerrain): boolean {
-  return t !== 'water' && t !== 'rock' && t !== 'bridge';
+  return Boolean(t) && t !== 'water' && t !== 'rock' && t !== 'bridge';
 }

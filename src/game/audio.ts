@@ -176,6 +176,21 @@ class SoundEngine {
     osc.start(now);
     osc.stop(now + 0.15);
   }
+
+  playRadioChime() {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(740, now);
+    osc.frequency.setValueAtTime(980, now + 0.07);
+    g.gain.setValueAtTime(0.045, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(g).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
 }
 
 export const soundEngine = new SoundEngine();

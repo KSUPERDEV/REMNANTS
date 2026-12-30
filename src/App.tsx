@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CampaignModal } from './components/CampaignModal';
 import { GameHud, type HudSnapshot } from './components/GameHud';
 import {
   EndMatchModal,
@@ -8,8 +9,22 @@ import {
   ReplaysModal,
   SkirmishModal,
 } from './components/Modals';
+import { StoryOverlay } from './components/StoryOverlay';
 import { TitleScreen } from './components/TitleScreen';
 import { soundEngine } from './game/audio';
+import {
+  evaluateMissionObjectives,
+  getNextMission,
+  getTriggeredTransmission,
+  loadCampaignProgress,
+  markMissionResult,
+  saveCampaignProgress,
+  type CampaignMission,
+  type CampaignProgress,
+  type EvaluatedObjective,
+  type MissionLiveStats,
+  type RadioTransmission,
+} from './game/campaign';
 import { getMapMeta } from './game/maps';
 import { IsometricRenderer } from './game/renderer';
 import { RemnantsSimulation } from './game/simulation';
@@ -51,7 +66,7 @@ import {
 import { mpClient, type OnlineRoom } from './lib/multiplayer';
 
 type AppScreen = 'title' | 'playing' | 'paused' | 'gameover';
-type ActiveModal = 'none' | 'skirmish' | 'online' | 'leaderboard' | 'replays';
+type ActiveModal = 'none' | 'campaign' | 'skirmish' | 'online' | 'leaderboard' | 'replays';
 
 const ALL_BUILDINGS: BuildingType[] = ['cy', 'power', 'refinery', 'barracks', 'factory', 'radar', 'tech', 'turret', 'repair'];
 const ALL_UNITS: UnitType[] = ['harvester', 'engineer', 'rifle', 'rocket', 'shock', 'light_tank', 'mbt', 'artillery', 'special', 'mcv'];
@@ -107,6 +122,9 @@ export default function App() {
   const profileRef = useRef<PlayerProfile | null>(null);
   const activePointerIdsRef = useRef(new Set<number>());
   const multiTouchActiveRef = useRef(false);
+  const activeMissionRef = useRef<CampaignMission | null>(null);
+  const activeMissionNationRef = useRef<NationId>('alliance');
+  const firedTransmissionsRef = useRef(new Set<string>());
 
   // React UI state
   const [screen, setScreen] = useState<AppScreen>('title');
@@ -120,6 +138,12 @@ export default function App() {
   const [replaySpeed, setReplaySpeed] = useState(1);
   const [replayPaused, setReplayPaused] = useState(false);
   const [replayDuration, setReplayDuration] = useState(1);
+
+  // Story / Campaign State
+  const [campaignProgress, setCampaignProgress] = useState<CampaignProgress>(() => loadCampaignProgress());
+  const [activeMission, setActiveMission] = useState<CampaignMission | null>(null);
+  const [missionObjectives, setMissionObjectives] = useState<EvaluatedObjective[]>([]);
+  const [activeTransmission, setActiveTransmission] = useState<RadioTransmission | null>(null);
 
   // Firebase Auth & Data
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
@@ -137,7 +161,19 @@ export default function App() {
     unitsDestroyed: number;
     oreHarvested: number;
     mmrDelta: number | null;
-  }>({ victory: true, durationSec: 0, unitsDestroyed: 0, oreHarvested: 0, mmrDelta: null });
+    missionTitle: string | null;
+    debriefText: string | null;
+    nextMission: CampaignMission | null;
+  }>({
+    victory: true,
+    durationSec: 0,
+    unitsDestroyed: 0,
+    oreHarvested: 0,
+    mmrDelta: null,
+    missionTitle: null,
+    debriefText: null,
+    nextMission: null,
+  });
 
   // Online Multiplayer State
   const [socketId, setSocketId] = useState<string | null>(null);
@@ -236,6 +272,40 @@ export default function App() {
       unitsCount: sim.units.filter((u) => u.playerId === pid).length,
       enemiesLeft: sim.players.filter((p) => !p.defeated && p.config.team !== ps.config.team).length,
     });
+
+    const mission = activeMissionRef.current;
+    if (mission && !isReplayRef.current) {
+      const buildingCounts: Partial<Record<BuildingType, number>> = {};
+      for (const b of sim.buildings) {
+        if (b.playerId === pid) {
+          buildingCounts[b.type] = (buildingCounts[b.type] ?? 0) + 1;
+        }
+      }
+      const unitCounts: Partial<Record<UnitType, number>> = {};
+      for (const u of sim.units) {
+        if (u.playerId === pid) {
+          unitCounts[u.type] = (unitCounts[u.type] ?? 0) + 1;
+        }
+      }
+      const enemyPlayers = sim.players.filter((p) => p.config.team !== ps.config.team);
+      const enemiesDefeated = enemyPlayers.filter((p) => p.defeated).length;
+      const stats: MissionLiveStats = {
+        tick: sim.tick,
+        oreHarvested: ps.oreHarvested,
+        unitsDestroyed: ps.unitsDestroyed,
+        enemiesDefeated,
+        buildingCounts,
+        unitCounts,
+        allEnemiesDefeated: enemyPlayers.length > 0 && enemiesDefeated === enemyPlayers.length,
+      };
+      setMissionObjectives(evaluateMissionObjectives(mission, stats));
+      const triggered = getTriggeredTransmission(mission, stats, firedTransmissionsRef.current);
+      if (triggered) {
+        firedTransmissionsRef.current.add(triggered.id);
+        setActiveTransmission(triggered);
+        soundEngine.playRadioChime();
+      }
+    }
   }, []);
 
   const launchMatch = useCallback(
@@ -246,6 +316,7 @@ export default function App() {
       players: PlayerConfig[];
       localPlayerId: number;
       online: boolean;
+      startingCredits?: number;
       replayCommands?: ReplayData['commands'];
       replayDurationTicks?: number;
       fromUserGesture?: boolean;
@@ -268,6 +339,7 @@ export default function App() {
         mode: opts.mode,
         seed: opts.seed,
         players: opts.players,
+        startingCredits: opts.startingCredits,
         recordReplay: !replayMode,
         replayCommands: opts.replayCommands,
       });
@@ -300,6 +372,12 @@ export default function App() {
 
   const startSkirmish = useCallback(
     (opts: { mapId: MapId; nation: NationId; playerCount: number; difficulty: Difficulty; fromUserGesture?: boolean }) => {
+      activeMissionRef.current = null;
+      setActiveMission(null);
+      setMissionObjectives([]);
+      setActiveTransmission(null);
+      firedTransmissionsRef.current.clear();
+
       lastMatchOptsRef.current = { mapId: opts.mapId, nation: opts.nation, playerCount: opts.playerCount, difficulty: opts.difficulty };
       const nationsPool: NationId[] = ALL_NATIONS;
       const players: PlayerConfig[] = [
@@ -340,6 +418,55 @@ export default function App() {
     [launchMatch, profile]
   );
 
+  const startCampaignMission = useCallback(
+    (mission: CampaignMission, chosenNation?: NationId) => {
+      const playerNation = mission.allowNationChoice && chosenNation ? chosenNation : mission.playerNation;
+      activeMissionRef.current = mission;
+      activeMissionNationRef.current = playerNation;
+      firedTransmissionsRef.current.clear();
+      setActiveMission(mission);
+      setActiveTransmission(null);
+      setMissionObjectives([]);
+      setNation(playerNation);
+
+      const players: PlayerConfig[] = [
+        {
+          id: 0,
+          uid: profile?.uid,
+          name: profile?.callsign || 'ผู้บัญชาการ',
+          nation: playerNation,
+          color: PLAYER_COLORS[0],
+          team: 0,
+          isAI: false,
+          difficulty: mission.difficulty,
+          spawnIndex: 0,
+        },
+        ...mission.forces.map((f, idx) => ({
+          id: idx + 1,
+          name: f.name,
+          nation: f.nation,
+          color: f.isAlly ? '#3ef0b4' : PLAYER_COLORS[(idx + 1) % PLAYER_COLORS.length],
+          team: f.team,
+          isAI: true,
+          difficulty: f.difficulty,
+          spawnIndex: idx + 1,
+        })),
+      ];
+
+      launchMatch({
+        mapId: mission.mapId,
+        mode: players.length <= 2 ? 'skirmish' : 'ffa4',
+        seed: mission.order * 10007 + 42,
+        players,
+        localPlayerId: 0,
+        online: false,
+        startingCredits: mission.startingCredits,
+        fromUserGesture: true,
+      });
+    },
+    [launchMatch, profile]
+  );
+
   // ?autostart=1 support for instant testing
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -366,6 +493,11 @@ export default function App() {
         setMpError(null);
       },
       onMatchStart: (r) => {
+        activeMissionRef.current = null;
+        setActiveMission(null);
+        setMissionObjectives([]);
+        setActiveTransmission(null);
+        firedTransmissionsRef.current.clear();
         setQueueStatus(null);
         setRoom(null);
         const mySlot = r.players.find((p) => p.socketId === mpClient.socketId);
@@ -491,9 +623,17 @@ export default function App() {
         mpClient.notifyMatchEnd();
       }
 
+      const mission = activeMissionRef.current;
       let mmrDelta: number | null = null;
       const curProfile = profileRef.current;
-      if (curProfile) {
+
+      if (mission) {
+        setCampaignProgress((prev) => {
+          const next = markMissionResult(prev, mission.id, victory, durationSec);
+          saveCampaignProgress(next);
+          return next;
+        });
+      } else if (curProfile) {
         try {
           await saveCloudReplay(curProfile.uid, replay);
           const opponents = sim.players
@@ -518,12 +658,16 @@ export default function App() {
         }
       }
 
+      setActiveTransmission(null);
       setEndSummary({
         victory,
         durationSec,
         unitsDestroyed: ps.unitsDestroyed,
         oreHarvested: ps.oreHarvested,
         mmrDelta,
+        missionTitle: mission ? mission.titleTh : null,
+        debriefText: mission ? (victory ? mission.victoryDebriefTh : mission.defeatDebriefTh) : null,
+        nextMission: mission && victory ? getNextMission(mission.id) : null,
       });
       setAppScreen('gameover');
     };
@@ -977,6 +1121,7 @@ export default function App() {
           onSignIn={() => void handleSignIn()}
           onSignOut={() => void signOutCommander()}
           onQuickStart={() => startSkirmish({ ...lastMatchOptsRef.current, nation })}
+          onOpenCampaign={() => setModal('campaign')}
           onOpenSkirmish={() => setModal('skirmish')}
           onOpenOnline={openOnlineModal}
           onOpenLeaderboard={openLeaderboardModal}
@@ -1076,6 +1221,24 @@ export default function App() {
         />
       )}
 
+      {(screen === 'playing' || screen === 'paused') && activeMission && !isReplay && (
+        <StoryOverlay
+          mission={activeMission}
+          objectives={missionObjectives}
+          transmission={activeTransmission}
+          onDismissTransmission={() => setActiveTransmission(null)}
+        />
+      )}
+
+      {modal === 'campaign' && (
+        <CampaignModal
+          progress={campaignProgress}
+          defaultNation={nation}
+          onClose={() => setModal('none')}
+          onStartMission={(mission, chosenNation) => startCampaignMission(mission, chosenNation)}
+        />
+      )}
+
       {modal === 'skirmish' && (
         <SkirmishModal
           initialMap={lastMatchOptsRef.current.mapId}
@@ -1137,7 +1300,11 @@ export default function App() {
           replays={replays}
           loading={replaysLoading}
           onClose={() => setModal('none')}
-          onWatch={(rep) =>
+          onWatch={(rep) => {
+            activeMissionRef.current = null;
+            setActiveMission(null);
+            setMissionObjectives([]);
+            setActiveTransmission(null);
             launchMatch({
               mapId: rep.mapId,
               mode: rep.mode,
@@ -1147,8 +1314,8 @@ export default function App() {
               online: false,
               replayCommands: rep.commands,
               replayDurationTicks: rep.durationTicks,
-            })
-          }
+            });
+          }}
         />
       )}
 
@@ -1161,6 +1328,10 @@ export default function App() {
               setRoom(null);
               isOnlineMatchRef.current = false;
             }
+            if (activeMissionRef.current) {
+              startCampaignMission(activeMissionRef.current, activeMissionNationRef.current);
+              return;
+            }
             startSkirmish(lastMatchOptsRef.current);
           }}
           onTitle={() => {
@@ -1169,6 +1340,10 @@ export default function App() {
               setRoom(null);
               isOnlineMatchRef.current = false;
             }
+            activeMissionRef.current = null;
+            setActiveMission(null);
+            setMissionObjectives([]);
+            setActiveTransmission(null);
             setAppScreen('title');
           }}
         />
@@ -1181,6 +1356,24 @@ export default function App() {
           unitsDestroyed={endSummary.unitsDestroyed}
           oreHarvested={endSummary.oreHarvested}
           mmrDelta={endSummary.mmrDelta}
+          missionTitle={endSummary.missionTitle}
+          debriefText={endSummary.debriefText}
+          nextMissionLabel={
+            endSummary.nextMission
+              ? `ภารกิจถัดไป: ${endSummary.nextMission.titleTh}`
+              : null
+          }
+          onNextMission={
+            endSummary.nextMission
+              ? () => {
+                  const next = endSummary.nextMission!;
+                  startCampaignMission(
+                    next,
+                    next.allowNationChoice ? nation : undefined
+                  );
+                }
+              : null
+          }
           onPlayAgain={() => {
             if (isOnlineMatchRef.current) {
               mpClient.leaveRoom();
@@ -1188,6 +1381,10 @@ export default function App() {
               isOnlineMatchRef.current = false;
               setAppScreen('title');
               openOnlineModal();
+              return;
+            }
+            if (activeMissionRef.current) {
+              startCampaignMission(activeMissionRef.current, activeMissionNationRef.current);
               return;
             }
             startSkirmish(lastMatchOptsRef.current);
@@ -1206,7 +1403,13 @@ export default function App() {
               replayDurationTicks: rep.durationTicks,
             });
           }}
-          onTitle={() => setAppScreen('title')}
+          onTitle={() => {
+            activeMissionRef.current = null;
+            setActiveMission(null);
+            setMissionObjectives([]);
+            setActiveTransmission(null);
+            setAppScreen('title');
+          }}
         />
       )}
     </div>

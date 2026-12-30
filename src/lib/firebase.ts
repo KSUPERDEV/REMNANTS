@@ -154,51 +154,63 @@ function sanitizeCallsign(raw: string | null | undefined): string {
   return clean.length >= 2 ? clean : 'Commander';
 }
 
-export async function ensurePlayerProfile(user: User): Promise<PlayerProfile> {
-  const path = `playerProfiles/${user.uid}`;
-  try {
-    const ref = doc(db, 'playerProfiles', user.uid);
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      return snap.data() as PlayerProfile;
-    }
-    const callsign = sanitizeCallsign(user.displayName || user.email?.split('@')[0]);
-    const initial: PlayerProfile = {
-      uid: user.uid,
-      callsign,
-      nation: 'alliance',
-      mmr: 1000,
-      rankTier: 'Bronze',
-      wins: 0,
-      losses: 0,
-      matchesPlayed: 0,
-      favoriteMap: 'iron_crossing',
-      preferredFps: loadSavedFps(),
-    };
-    await setDoc(ref, { ...initial, updatedAt: serverTimestamp() });
-    await setDoc(doc(db, 'leaderboard', user.uid), {
-      uid: user.uid,
-      callsign,
-      nation: 'alliance',
-      mmr: 1000,
-      rankTier: 'Bronze',
-      wins: 0,
-      losses: 0,
-      isPublic: true,
-      updatedAt: serverTimestamp(),
-    });
-    if (user.email) {
-      await setDoc(doc(db, 'playerPrivate', user.uid), {
+const inFlightProfiles = new Map<string, Promise<PlayerProfile>>();
+
+export function ensurePlayerProfile(user: User): Promise<PlayerProfile> {
+  const existingPromise = inFlightProfiles.get(user.uid);
+  if (existingPromise) return existingPromise;
+
+  const task = (async (): Promise<PlayerProfile> => {
+    const path = `playerProfiles/${user.uid}`;
+    try {
+      const ref = doc(db, 'playerProfiles', user.uid);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        return snap.data() as PlayerProfile;
+      }
+      const callsign = sanitizeCallsign(user.displayName || user.email?.split('@')[0]);
+      const initial: PlayerProfile = {
         uid: user.uid,
-        email: user.email.slice(0, 160),
-        createdAt: serverTimestamp(),
+        callsign,
+        nation: 'alliance',
+        mmr: 1000,
+        rankTier: 'Bronze',
+        wins: 0,
+        losses: 0,
+        matchesPlayed: 0,
+        favoriteMap: 'iron_crossing',
+        preferredFps: loadSavedFps(),
+      };
+      await setDoc(ref, { ...initial, updatedAt: serverTimestamp() });
+      await setDoc(doc(db, 'leaderboard', user.uid), {
+        uid: user.uid,
+        callsign,
+        nation: 'alliance',
+        mmr: 1000,
+        rankTier: 'Bronze',
+        wins: 0,
+        losses: 0,
+        isPublic: true,
         updatedAt: serverTimestamp(),
       });
+      if (user.email) {
+        await setDoc(doc(db, 'playerPrivate', user.uid), {
+          uid: user.uid,
+          email: user.email.slice(0, 160),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return initial;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } finally {
+      inFlightProfiles.delete(user.uid);
     }
-    return initial;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
+  })();
+
+  inFlightProfiles.set(user.uid, task);
+  return task;
 }
 
 export async function updatePlayerPreferences(

@@ -126,12 +126,29 @@ function serializeRoom(room: GameRoom) {
   };
 }
 
+function notifyQueueCounts(mode: string) {
+  const list = queues.get(mode) ?? [];
+  const needed = mode === '1v1' ? 2 : mode === '2v2' ? 4 : mode === 'ffa4' ? 4 : 8;
+  for (const sid of list) {
+    const c = clients.get(sid);
+    if (c) {
+      sendJson(c.ws, {
+        type: 'queue_status',
+        mode,
+        count: list.length,
+        needed,
+      });
+    }
+  }
+}
+
 function removeFromQueue(socketId: string) {
   for (const [mode, list] of queues.entries()) {
     const idx = list.indexOf(socketId);
     if (idx !== -1) {
       list.splice(idx, 1);
       queues.set(mode, list);
+      notifyQueueCounts(mode);
     }
   }
   const c = clients.get(socketId);
@@ -185,21 +202,15 @@ function leaveRoom(client: ClientSession) {
 }
 
 function tryMatchmaking(mode: string) {
-  const list = queues.get(mode) ?? [];
+  const rawList = queues.get(mode) ?? [];
+  const list = rawList.filter((sid) => {
+    const c = clients.get(sid);
+    return Boolean(c && c.ws.readyState === WebSocket.OPEN);
+  });
+  queues.set(mode, list);
   const needed = mode === '1v1' ? 2 : mode === '2v2' ? 4 : mode === 'ffa4' ? 4 : 8;
   if (list.length < needed) {
-    // Notify queued clients of current count
-    for (const sid of list) {
-      const c = clients.get(sid);
-      if (c) {
-        sendJson(c.ws, {
-          type: 'queue_status',
-          mode,
-          count: list.length,
-          needed,
-        });
-      }
-    }
+    notifyQueueCounts(mode);
     return;
   }
 

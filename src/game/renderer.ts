@@ -1215,11 +1215,13 @@ export class IsometricRenderer {
       if (this.orderPulses[i].life <= 0) this.orderPulses.splice(i, 1);
     }
 
-    // Stamp persistent muddy twin tread tracks onto decalCanvas as heavy vehicles drive
+    // Stamp persistent muddy twin tread tracks onto decalCanvas as ground vehicles drive
     const ctx = this.decalCtx;
     for (const u of this.sim.units) {
       const spec = UNIT_SPECS[u.type];
       if (spec.isInfantry) continue;
+      // HAAVK Specter Hover-Tank floats above terrain and leaves no tread tracks
+      if (u.type === 'special' && this.sim.getPlayer(u.playerId)?.config.nation === 'haavk') continue;
       const prev = this.unitLastTrack.get(u.id);
       if (!prev) {
         this.unitLastTrack.set(u.id, { x: u.x, y: u.y });
@@ -1257,6 +1259,12 @@ export class IsometricRenderer {
         ctx.setLineDash([]);
         prev.x = u.x;
         prev.y = u.y;
+      }
+    }
+    if (this.unitLastTrack.size > this.sim.units.length + 16) {
+      const alive = new Set(this.sim.units.map((u) => u.id));
+      for (const id of this.unitLastTrack.keys()) {
+        if (!alive.has(id)) this.unitLastTrack.delete(id);
       }
     }
   }
@@ -1428,6 +1436,7 @@ export class IsometricRenderer {
 
     for (const u of this.sim.units) {
       if (!this.selectedUnitIds.has(u.id)) continue;
+      if (!this.revealAll && u.playerId !== this.activePlayerId) continue;
       let destX: number | null = null;
       let destY: number | null = null;
       let color = '#34d399';

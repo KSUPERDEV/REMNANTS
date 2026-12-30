@@ -1,4 +1,4 @@
-import { LogIn, LogOut, Play, Trophy, Users, Video } from 'lucide-react';
+import { BookOpen, LogIn, LogOut, Play, Trophy, Users, Video } from 'lucide-react';
 import { getRankTier, RANK_TIER_COLORS } from '../game/ranking';
 import { ALL_NATIONS, NATIONS, type FpsLimit, type NationId } from '../game/types';
 import type { PlayerProfile } from '../lib/firebase';
@@ -15,6 +15,7 @@ interface TitleScreenProps {
   onSignIn: () => void;
   onSignOut: () => void;
   onQuickStart: () => void;
+  onOpenCampaign: () => void;
   onOpenSkirmish: () => void;
   onOpenOnline: () => void;
   onOpenLeaderboard: () => void;
@@ -31,6 +32,7 @@ export function TitleScreen({
   onSignIn,
   onSignOut,
   onQuickStart,
+  onOpenCampaign,
   onOpenSkirmish,
   onOpenOnline,
   onOpenLeaderboard,
@@ -158,23 +160,31 @@ export function TitleScreen({
         </div>
 
         {/* Primary & Secondary Menu Actions */}
-        <div className="flex flex-col sm:flex-row gap-3 mb-4 max-w-md">
+        <div className="flex flex-col sm:flex-row gap-2.5 mb-4 max-w-lg">
           <button
             type="button"
             data-start="true"
             onClick={onQuickStart}
-            className="ra2-btn-primary flex-1 flex items-center justify-center gap-2 px-6 py-3.5 rounded text-base font-bold text-white cursor-pointer whitespace-nowrap"
+            className="ra2-btn-primary flex-1 flex items-center justify-center gap-2 px-5 py-3.5 rounded text-sm sm:text-base font-bold text-white cursor-pointer whitespace-nowrap shrink-0"
           >
             <Play className="w-4 h-4 fill-current" />
             เริ่มรบทันที
           </button>
           <button
             type="button"
+            onClick={onOpenCampaign}
+            className="ra2-btn-secondary flex-1 flex items-center justify-center gap-2 px-4 py-3.5 rounded text-sm font-bold text-[#ffd86b] cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <BookOpen className="w-4 h-4 text-[#ffd86b]" />
+            โหมดเนื้อเรื่อง
+          </button>
+          <button
+            type="button"
             onClick={onOpenOnline}
-            className="ra2-btn-secondary flex-1 flex items-center justify-center gap-2 px-5 py-3.5 rounded text-sm font-bold text-white cursor-pointer whitespace-nowrap"
+            className="ra2-btn-secondary flex-1 flex items-center justify-center gap-2 px-4 py-3.5 rounded text-sm font-bold text-white cursor-pointer whitespace-nowrap shrink-0"
           >
             <Users className="w-4 h-4 text-[#7ec8ff]" />
-            ออนไลน์ 1–8 คน
+            ออนไลน์ 1–8
           </button>
         </div>
 

@@ -403,13 +403,18 @@ export function GameHud({
                 const q = hud.buildQueues[spec.category];
                 const isBuilding = q?.item === bt;
                 const isReady = hud.readyBuilding === bt;
+                const categoryBusy =
+                  (q !== null && !isBuilding) ||
+                  (hud.readyBuilding !== null &&
+                    !isReady &&
+                    BUILDING_SPECS[hud.readyBuilding].category === spec.category);
                 const pct = isBuilding && q ? Math.round((q.progress / q.total) * 100) : 0;
                 const label = bt === 'turret' ? nationSpec.turretName : spec.nameTh;
                 return (
                   <button
                     key={bt}
                     type="button"
-                    disabled={!unlocked || (!isReady && !isBuilding && hud.credits < spec.cost)}
+                    disabled={!unlocked || (!isReady && !isBuilding && (categoryBusy || hud.credits < spec.cost))}
                     onClick={() => {
                       if (isReady) onStartPlaceBuilding(bt);
                       else if (isBuilding) onCancelBuilding(spec.category);

@@ -233,6 +233,7 @@ export class RemnantsSimulation {
   }
 
   canPlaceBuilding(playerId: number, type: BuildingType, tx: number, ty: number): boolean {
+    if (!Number.isInteger(tx) || !Number.isInteger(ty)) return false;
     const spec = BUILDING_SPECS[type];
     const size = spec.size;
     if (tx < 0 || ty < 0 || tx + size > this.map.width || ty + size > this.map.height) {
@@ -555,18 +556,24 @@ export class RemnantsSimulation {
           (u) => u.playerId === command.playerId && command.unitIds.includes(u.id)
         );
         if (units.length === 0) return false;
+        const target = this.getEntityPos(command.targetId, command.targetKind);
+        if (!target) return false;
+        const targetIsEnemy = this.isEnemy(command.playerId, target.playerId);
+        let anyIssued = false;
         units.forEach((u) => {
           if (u.type === 'engineer' && command.targetKind === 'building') {
             u.order = 'capture';
             u.targetEntityId = command.targetId;
             u.targetEntityKind = 'building';
-          } else if (u.type !== 'harvester') {
+            anyIssued = true;
+          } else if (u.type !== 'harvester' && u.type !== 'engineer' && targetIsEnemy) {
             u.order = 'attack';
             u.targetEntityId = command.targetId;
             u.targetEntityKind = command.targetKind;
+            anyIssued = true;
           }
         });
-        applied = true;
+        applied = anyIssued;
         break;
       }
       case 'stop_units': {
@@ -811,7 +818,7 @@ export class RemnantsSimulation {
           const by = b.ty + b.size / 2;
           const dist = Math.hypot(bx - u.x, by - u.y);
           if (dist <= b.size * 0.8 + 0.9) {
-            if (b.playerId === u.playerId) {
+            if (!this.isEnemy(u.playerId, b.playerId)) {
               b.hp = b.maxHp;
             } else {
               b.playerId = u.playerId;
@@ -829,10 +836,10 @@ export class RemnantsSimulation {
       }
 
       // Combat target resolution
-      let targetPos: { x: number; y: number; id: number; kind: EntityKind } | null = null;
+      let targetPos: { x: number; y: number; id: number; kind: EntityKind; size?: number } | null = null;
       if (u.order === 'attack' && u.targetEntityId !== null && u.targetEntityKind) {
         const existing = this.getEntityPos(u.targetEntityId, u.targetEntityKind);
-        if (existing && existing.playerId !== u.playerId) {
+        if (existing && this.isEnemy(u.playerId, existing.playerId)) {
           targetPos = existing;
         } else {
           u.order = 'idle';
@@ -847,7 +854,9 @@ export class RemnantsSimulation {
       }
 
       if (targetPos && spec.attackRange > 0) {
-        const dist = Math.hypot(targetPos.x - u.x, targetPos.y - u.y);
+        const rawDist = Math.hypot(targetPos.x - u.x, targetPos.y - u.y);
+        const edgeOffset = targetPos.kind === 'building' ? (targetPos.size ?? 2) * 0.45 : 0;
+        const dist = rawDist - edgeOffset;
         if (dist <= spec.attackRange) {
           u.turretAngle = Math.atan2(targetPos.y - u.y, targetPos.x - u.x);
           u.vx = 0;
@@ -1600,7 +1609,7 @@ export class RemnantsSimulation {
   private getEntityPos(
     id: number,
     kind: EntityKind
-  ): { x: number; y: number; id: number; kind: EntityKind; playerId: number } | null {
+  ): { x: number; y: number; id: number; kind: EntityKind; playerId: number; size?: number } | null {
     if (kind === 'unit') {
       const u = this.units.find((e) => e.id === id && e.hp > 0);
       return u ? { x: u.x, y: u.y, id: u.id, kind: 'unit', playerId: u.playerId } : null;
@@ -1613,6 +1622,7 @@ export class RemnantsSimulation {
           id: b.id,
           kind: 'building',
           playerId: b.playerId,
+          size: b.size,
         }
       : null;
   }
@@ -1622,8 +1632,8 @@ export class RemnantsSimulation {
     x: number,
     y: number,
     range: number
-  ): { x: number; y: number; id: number; kind: EntityKind; playerId: number } | null {
-    let best: { x: number; y: number; id: number; kind: EntityKind; playerId: number } | null = null;
+  ): { x: number; y: number; id: number; kind: EntityKind; playerId: number; size?: number } | null {
+    let best: { x: number; y: number; id: number; kind: EntityKind; playerId: number; size?: number } | null = null;
     let bestDist = range;
     for (const u of this.units) {
       if (u.hp <= 0 || !this.isEnemy(playerId, u.playerId)) continue;
@@ -1640,7 +1650,7 @@ export class RemnantsSimulation {
       const d = Math.hypot(bx - x, by - y) - b.size * 0.45;
       if (d < bestDist) {
         bestDist = d;
-        best = { x: bx, y: by, id: b.id, kind: 'building', playerId: b.playerId };
+        best = { x: bx, y: by, id: b.id, kind: 'building', playerId: b.playerId, size: b.size };
       }
     }
     return best;

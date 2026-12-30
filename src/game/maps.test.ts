@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateMap, isBuildableTerrain, MAP_LIST } from './maps';
+import { generateMap, isBuildableTerrain, isWalkableTerrain, MAP_LIST } from './maps';
 
 test('all 5 handcrafted maps generate cleanly with 8 buildable starter spawns and ore', () => {
   assert.equal(MAP_LIST.length, 5);
@@ -43,4 +43,11 @@ test('all 5 handcrafted maps generate cleanly with 8 buildable starter spawns an
     }
     assert.ok(oreTiles >= 60, `Map ${meta.id} has too few ore tiles: ${oreTiles}`);
   }
+});
+
+test('undefined or out-of-bounds terrain values are never walkable or buildable', () => {
+  assert.equal(isWalkableTerrain(undefined as never), false);
+  assert.equal(isBuildableTerrain(undefined as never), false);
+  assert.equal(isWalkableTerrain(null as never), false);
+  assert.equal(isBuildableTerrain(null as never), false);
 });
