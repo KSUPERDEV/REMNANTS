@@ -126,6 +126,9 @@ export default function App() {
   const activeMissionRef = useRef<CampaignMission | null>(null);
   const activeMissionNationRef = useRef<NationId>('alliance');
   const firedTransmissionsRef = useRef(new Set<string>());
+  const controlGroupsRef = useRef<Map<number, number[]>>(new Map());
+  const lastUnitClickRef = useRef<{ id: number; time: number }>({ id: -1, time: 0 });
+  const [canvasCursor, setCanvasCursor] = useState<'default' | 'pointer' | 'crosshair'>('default');
 
   // React UI state
   const [screen, setScreen] = useState<AppScreen>('title');
@@ -134,6 +137,8 @@ export default function App() {
   const [fpsLimit, setFpsLimit] = useState<FpsLimit>(fpsLimitRef.current);
   const [muted, setMuted] = useState(false);
   const [attackMoveMode, setAttackMoveMode] = useState(false);
+  const leftClickMoveRef = useRef(true);
+  const [leftClickMove, setLeftClickMove] = useState(true);
   const [hud, setHud] = useState<HudSnapshot>(() => makeDefaultHud('alliance'));
   const [isReplay, setIsReplay] = useState(false);
   const [replaySpeed, setReplaySpeed] = useState(1);
@@ -360,6 +365,9 @@ export default function App() {
       }
 
       keysRef.current.clear();
+      controlGroupsRef.current.clear();
+      lastUnitClickRef.current = { id: -1, time: 0 };
+      setCanvasCursor('default');
       attackMoveModeRef.current = false;
       setAttackMoveMode(false);
       setModal('none');
@@ -569,13 +577,61 @@ export default function App() {
           });
           return;
         }
-        if (code === 'KeyH' && !e.repeat) {
-          rendererRef.current?.focusOnPlayer(activePlayerIdRef.current);
+        if (code === 'KeyH' || code === 'Space') {
+          if (code === 'Space') e.preventDefault();
+          if (!e.repeat) rendererRef.current?.focusOnPlayer(activePlayerIdRef.current);
+          return;
+        }
+        // Ctrl+A / Cmd+A selects all combat units without highlighting page text
+        if ((e.ctrlKey || e.metaKey) && code === 'KeyA' && !isReplayRef.current) {
+          e.preventDefault();
+          const sim = simRef.current;
+          const r = rendererRef.current;
+          if (sim && r) {
+            r.selectedUnitIds.clear();
+            r.selectedBuildingId = null;
+            for (const u of sim.units) {
+              if (u.playerId === activePlayerIdRef.current && u.type !== 'harvester' && u.type !== 'engineer') {
+                r.selectedUnitIds.add(u.id);
+              }
+            }
+            soundEngine.playClick();
+          }
+          return;
+        }
+        // Classic RTS control groups: Ctrl+1..9 saves selection, 1..9 recalls it
+        if (/^Digit[1-9]$/.test(code) && !isReplayRef.current) {
+          const groupNum = Number(code.slice(5));
+          const sim = simRef.current;
+          const r = rendererRef.current;
+          if (sim && r) {
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              if (r.selectedUnitIds.size > 0) {
+                controlGroupsRef.current.set(groupNum, Array.from(r.selectedUnitIds));
+                soundEngine.playClick();
+              }
+            } else {
+              const saved = controlGroupsRef.current.get(groupNum);
+              if (saved && saved.length > 0) {
+                const alive = new Set(sim.units.filter((u) => u.playerId === activePlayerIdRef.current).map((u) => u.id));
+                const next = saved.filter((id) => alive.has(id));
+                if (next.length > 0) {
+                  r.selectedUnitIds.clear();
+                  r.selectedBuildingId = null;
+                  for (const id of next) r.selectedUnitIds.add(id);
+                  soundEngine.playClick();
+                }
+              }
+            }
+          }
+          return;
         }
         // Use Q for Attack-Move and X for Stop so A/S stay dedicated to WASD camera panning
         if (code === 'KeyQ' && !e.repeat && !isReplayRef.current) {
           attackMoveModeRef.current = !attackMoveModeRef.current;
           setAttackMoveMode(attackMoveModeRef.current);
+          setCanvasCursor(attackMoveModeRef.current ? 'crosshair' : 'default');
         }
         if (code === 'KeyX' && !e.repeat && !isReplayRef.current && rendererRef.current) {
           const ids = Array.from(rendererRef.current.selectedUnitIds);
@@ -811,8 +867,9 @@ export default function App() {
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const world = renderer.screenToTile(sx, sy, rect.width, rect.height);
+    const ground = renderer.screenToGroundTile(sx, sy, rect.width, rect.height);
 
-    // Building placement on click
+    // Building placement on click (uses exact tile top-left diamond grid)
     if (e.button === 0 && renderer.placementType) {
       dispatchCommand({
         cmd: 'place_building',
@@ -825,16 +882,20 @@ export default function App() {
       return;
     }
 
-    // Right-click contextual Move / Attack / Capture
-    if (e.button === 2) {
+    // Right-click (or Ctrl+Left-click on Mac trackpad) contextual Move / Attack / Capture / Repair
+    const isCommandClick =
+      e.button === 2 || (e.button === 0 && e.ctrlKey && renderer.selectedUnitIds.size > 0);
+    if (isCommandClick) {
       const selIds = Array.from(renderer.selectedUnitIds);
       if (selIds.length === 0) return;
 
-      const enemyUnit = sim.units.find(
-        (u) =>
-          sim.isEnemy(activePlayerIdRef.current, u.playerId) &&
-          renderer.isTileVisible(u.x, u.y) &&
-          Math.hypot(u.x - world.x, u.y - world.y) < 0.9
+      const enemyUnit = renderer.pickUnitAtScreen(
+        sx,
+        sy,
+        rect.width,
+        rect.height,
+        (u) => sim.isEnemy(activePlayerIdRef.current, u.playerId) && renderer.isTileVisible(u.x, u.y),
+        12
       );
       if (enemyUnit) {
         renderer.addOrderPulse(enemyUnit.x, enemyUnit.y, 'attack');
@@ -847,14 +908,15 @@ export default function App() {
         });
         return;
       }
-      const enemyB = sim.buildings.find(
+
+      const enemyB = renderer.pickBuildingAtScreen(
+        sx,
+        sy,
+        rect.width,
+        rect.height,
         (b) =>
           sim.isEnemy(activePlayerIdRef.current, b.playerId) &&
-          renderer.isTileExplored(b.tx + b.size / 2, b.ty + b.size / 2) &&
-          world.tx >= b.tx &&
-          world.tx < b.tx + b.size &&
-          world.ty >= b.ty &&
-          world.ty < b.ty + b.size
+          renderer.isTileExplored(b.tx + b.size / 2, b.ty + b.size / 2)
       );
       if (enemyB) {
         renderer.addOrderPulse(enemyB.tx + enemyB.size / 2, enemyB.ty + enemyB.size / 2, 'attack');
@@ -867,13 +929,39 @@ export default function App() {
         });
         return;
       }
-      renderer.addOrderPulse(world.x, world.y, attackMoveModeRef.current ? 'attack' : 'move');
+
+      // Allow Engineer right-clicking damaged allied/own building to repair it
+      const hasEngineer = selIds.some((id) =>
+        sim.units.some((u) => u.id === id && u.playerId === activePlayerIdRef.current && u.type === 'engineer')
+      );
+      if (hasEngineer) {
+        const allyDamagedB = renderer.pickBuildingAtScreen(
+          sx,
+          sy,
+          rect.width,
+          rect.height,
+          (b) => !sim.isEnemy(activePlayerIdRef.current, b.playerId) && b.hp < b.maxHp
+        );
+        if (allyDamagedB) {
+          renderer.addOrderPulse(allyDamagedB.tx + allyDamagedB.size / 2, allyDamagedB.ty + allyDamagedB.size / 2, 'move');
+          dispatchCommand({
+            cmd: 'attack_target',
+            playerId: activePlayerIdRef.current,
+            unitIds: selIds,
+            targetId: allyDamagedB.id,
+            targetKind: 'building',
+          });
+          return;
+        }
+      }
+
+      renderer.addOrderPulse(ground.x, ground.y, attackMoveModeRef.current ? 'attack' : 'move');
       dispatchCommand({
         cmd: 'move_units',
         playerId: activePlayerIdRef.current,
         unitIds: selIds,
-        x: world.x,
-        y: world.y,
+        x: ground.x,
+        y: ground.y,
         attackMove: attackMoveModeRef.current,
       });
       attackMoveModeRef.current = false;
@@ -894,6 +982,7 @@ export default function App() {
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     const renderer = rendererRef.current;
+    const sim = simRef.current;
     if (!canvas || !renderer) return;
     if (middlePanRef.current) {
       renderer.camX -= (e.clientX - middlePanRef.current.x) / renderer.zoom;
@@ -910,6 +999,35 @@ export default function App() {
     if (dragStartRef.current && renderer.dragBox) {
       renderer.dragBox.x2 = sx;
       renderer.dragBox.y2 = sy;
+      return;
+    }
+    if (screenRef.current === 'playing' && sim) {
+      if (renderer.placementType || attackMoveModeRef.current) {
+        setCanvasCursor('crosshair');
+      } else {
+        const pid = activePlayerIdRef.current;
+        const hoveringEnemy =
+          renderer.selectedUnitIds.size > 0 &&
+          Boolean(
+            renderer.pickUnitAtScreen(
+              sx,
+              sy,
+              rect.width,
+              rect.height,
+              (u) => sim.isEnemy(pid, u.playerId) && renderer.isTileVisible(u.x, u.y),
+              8
+            )
+          );
+        if (hoveringEnemy) {
+          setCanvasCursor('crosshair');
+        } else {
+          const hoveringFriend = Boolean(
+            renderer.pickUnitAtScreen(sx, sy, rect.width, rect.height, (u) => u.playerId === pid, 8) ||
+              renderer.pickBuildingAtScreen(sx, sy, rect.width, rect.height, (b) => b.playerId === pid)
+          );
+          setCanvasCursor(hoveringFriend ? 'pointer' : 'default');
+        }
+      }
     }
   };
 
@@ -965,33 +1083,35 @@ export default function App() {
     const pid = activePlayerIdRef.current;
 
     if (dragDist > 12) {
-      // Box select friendly units
+      // Box select friendly units (Shift adds to existing selection)
       const minX = Math.min(start.x, sx);
       const maxX = Math.max(start.x, sx);
       const minY = Math.min(start.y, sy);
       const maxY = Math.max(start.y, sy);
-      renderer.selectedUnitIds.clear();
+      if (!e.shiftKey) renderer.selectedUnitIds.clear();
       renderer.selectedBuildingId = null;
       for (const u of sim.units) {
         if (u.playerId !== pid) continue;
         const p = renderer.tileToWorldPx(u.x, u.y);
-        const sp = renderer.worldPxToScreen(p.px, p.py + 16, rect.width, rect.height);
-        if (sp.sx >= minX && sp.sx <= maxX && sp.sy >= minY && sp.sy <= maxY) {
+        const sp = renderer.worldPxToScreen(p.px, p.py + 12, rect.width, rect.height);
+        if (sp.sx >= minX - 6 && sp.sx <= maxX + 6 && sp.sy >= minY - 6 && sp.sy <= maxY + 6) {
           renderer.selectedUnitIds.add(u.id);
         }
       }
+      if (renderer.selectedUnitIds.size > 0) soundEngine.playClick();
       return;
     }
 
-    const world = renderer.screenToTile(sx, sy, rect.width, rect.height);
+    const ground = renderer.screenToGroundTile(sx, sy, rect.width, rect.height);
     // Attack-move click on touch/desktop
     if (attackMoveModeRef.current && renderer.selectedUnitIds.size > 0) {
+      renderer.addOrderPulse(ground.x, ground.y, 'attack');
       dispatchCommand({
         cmd: 'move_units',
         playerId: pid,
         unitIds: Array.from(renderer.selectedUnitIds),
-        x: world.x,
-        y: world.y,
+        x: ground.x,
+        y: ground.y,
         attackMove: true,
       });
       attackMoveModeRef.current = false;
@@ -999,24 +1119,54 @@ export default function App() {
       return;
     }
 
-    const clickedUnit = sim.units.find(
-      (u) => u.playerId === pid && Math.hypot(u.x - world.x, u.y - world.y) < 0.85
+    const clickedUnit = renderer.pickUnitAtScreen(
+      sx,
+      sy,
+      rect.width,
+      rect.height,
+      (u) => u.playerId === pid,
+      10
     );
     if (clickedUnit) {
-      renderer.selectedUnitIds.clear();
-      renderer.selectedUnitIds.add(clickedUnit.id);
-      renderer.selectedBuildingId = null;
+      const now = performance.now();
+      const isDouble =
+        lastUnitClickRef.current.id === clickedUnit.id && now - lastUnitClickRef.current.time < 340;
+      lastUnitClickRef.current = { id: clickedUnit.id, time: now };
+
+      if (isDouble) {
+        // Double-click selects all visible friendly units of the same type
+        renderer.selectedUnitIds.clear();
+        renderer.selectedBuildingId = null;
+        for (const u of sim.units) {
+          if (u.playerId !== pid || u.type !== clickedUnit.type) continue;
+          const p = renderer.tileToWorldPx(u.x, u.y);
+          const sp = renderer.worldPxToScreen(p.px, p.py + 12, rect.width, rect.height);
+          if (sp.sx >= 0 && sp.sx <= rect.width && sp.sy >= 0 && sp.sy <= rect.height) {
+            renderer.selectedUnitIds.add(u.id);
+          }
+        }
+      } else if (e.shiftKey) {
+        if (renderer.selectedUnitIds.has(clickedUnit.id)) {
+          renderer.selectedUnitIds.delete(clickedUnit.id);
+        } else {
+          renderer.selectedUnitIds.add(clickedUnit.id);
+        }
+        renderer.selectedBuildingId = null;
+      } else {
+        renderer.selectedUnitIds.clear();
+        renderer.selectedUnitIds.add(clickedUnit.id);
+        renderer.selectedBuildingId = null;
+      }
       soundEngine.playClick();
       return;
     }
 
-    const clickedB = sim.buildings.find(
-      (b) =>
-        b.playerId === pid &&
-        world.tx >= b.tx &&
-        world.tx < b.tx + b.size &&
-        world.ty >= b.ty &&
-        world.ty < b.ty + b.size
+    const clickedB = renderer.pickBuildingAtScreen(
+      sx,
+      sy,
+      rect.width,
+      rect.height,
+      (b) => b.playerId === pid
     );
     if (clickedB) {
       renderer.selectedUnitIds.clear();
@@ -1025,27 +1175,60 @@ export default function App() {
       return;
     }
 
-    // Mobile friendly: tapping open ground or enemy while units selected issues order!
-    if (e.pointerType === 'touch' && renderer.selectedUnitIds.size > 0) {
+    // Red Alert 2 / mobile friendly: clicking/tapping open ground or enemy while units selected issues move/attack order!
+    if ((e.pointerType === 'touch' || leftClickMoveRef.current) && renderer.selectedUnitIds.size > 0 && !e.shiftKey) {
       const selIds = Array.from(renderer.selectedUnitIds);
-      const enemyUnit = sim.units.find(
-        (u) =>
-          sim.isEnemy(pid, u.playerId) &&
-          renderer.isTileVisible(u.x, u.y) &&
-          Math.hypot(u.x - world.x, u.y - world.y) < 1.1
+      const enemyUnit = renderer.pickUnitAtScreen(
+        sx,
+        sy,
+        rect.width,
+        rect.height,
+        (u) => sim.isEnemy(pid, u.playerId) && renderer.isTileVisible(u.x, u.y),
+        14
       );
       if (enemyUnit) {
         renderer.addOrderPulse(enemyUnit.x, enemyUnit.y, 'attack');
         dispatchCommand({ cmd: 'attack_target', playerId: pid, unitIds: selIds, targetId: enemyUnit.id, targetKind: 'unit' });
-      } else {
-        renderer.addOrderPulse(world.x, world.y, 'move');
-        dispatchCommand({ cmd: 'move_units', playerId: pid, unitIds: selIds, x: world.x, y: world.y, attackMove: false });
+        return;
       }
+      const enemyB = renderer.pickBuildingAtScreen(
+        sx,
+        sy,
+        rect.width,
+        rect.height,
+        (b) => sim.isEnemy(pid, b.playerId) && renderer.isTileExplored(b.tx + b.size / 2, b.ty + b.size / 2)
+      );
+      if (enemyB) {
+        renderer.addOrderPulse(enemyB.tx + enemyB.size / 2, enemyB.ty + enemyB.size / 2, 'attack');
+        dispatchCommand({ cmd: 'attack_target', playerId: pid, unitIds: selIds, targetId: enemyB.id, targetKind: 'building' });
+        return;
+      }
+      const hasEngineer = selIds.some((id) =>
+        sim.units.some((u) => u.id === id && u.playerId === pid && u.type === 'engineer')
+      );
+      if (hasEngineer) {
+        const allyDamagedB = renderer.pickBuildingAtScreen(
+          sx,
+          sy,
+          rect.width,
+          rect.height,
+          (b) => !sim.isEnemy(pid, b.playerId) && b.hp < b.maxHp
+        );
+        if (allyDamagedB) {
+          renderer.addOrderPulse(allyDamagedB.tx + allyDamagedB.size / 2, allyDamagedB.ty + allyDamagedB.size / 2, 'move');
+          dispatchCommand({ cmd: 'attack_target', playerId: pid, unitIds: selIds, targetId: allyDamagedB.id, targetKind: 'building' });
+          return;
+        }
+      }
+      renderer.addOrderPulse(ground.x, ground.y, 'move');
+      dispatchCommand({ cmd: 'move_units', playerId: pid, unitIds: selIds, x: ground.x, y: ground.y, attackMove: false });
       return;
     }
 
-    renderer.selectedUnitIds.clear();
-    renderer.selectedBuildingId = null;
+    if (!e.shiftKey) {
+      renderer.selectedUnitIds.clear();
+      renderer.selectedBuildingId = null;
+    }
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -1151,7 +1334,7 @@ export default function App() {
   };
 
   return (
-    <div className="relative w-full h-[100dvh] overflow-hidden bg-[#10151a]">
+    <div className={`relative w-full h-[100dvh] overflow-hidden bg-[#10151a] ${screen === 'playing' ? 'select-none' : ''}`}>
       {/* Persistent Game Canvas */}
       <canvas
         ref={canvasRef}
@@ -1166,6 +1349,7 @@ export default function App() {
         onTouchEnd={() => {
           touchPanRef.current = null;
         }}
+        style={{ cursor: canvasCursor }}
         className={`absolute inset-0 w-full h-full block touch-none ${screen === 'title' ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}
       />
 
@@ -1257,8 +1441,20 @@ export default function App() {
           onToggleAttackMove={() => {
             attackMoveModeRef.current = !attackMoveModeRef.current;
             setAttackMoveMode(attackMoveModeRef.current);
+            setCanvasCursor(attackMoveModeRef.current ? 'crosshair' : 'default');
           }}
           attackMoveMode={attackMoveMode}
+          onToggleLeftClickMove={() => {
+            leftClickMoveRef.current = !leftClickMoveRef.current;
+            setLeftClickMove(leftClickMoveRef.current);
+          }}
+          leftClickMove={leftClickMove}
+          onStopSelected={() => {
+            const ids = Array.from(rendererRef.current?.selectedUnitIds ?? []);
+            if (ids.length > 0) {
+              dispatchCommand({ cmd: 'stop_units', playerId: activePlayerIdRef.current, unitIds: ids });
+            }
+          }}
           isReplay={isReplay}
           replaySpeed={replaySpeed}
           replayPaused={replayPaused}

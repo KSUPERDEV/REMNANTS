@@ -389,6 +389,23 @@ export class IsometricRenderer {
     return { x, y, tx: Math.floor(x), ty: Math.floor(y) };
   }
 
+  /**
+   * Inverse of the unit/pulse render point (tileToWorldPx(x, y).py + TILE_H / 2),
+   * so clicking/moving targets the exact spot under the mouse cursor.
+   */
+  screenToGroundTile(
+    sx: number,
+    sy: number,
+    viewportW: number,
+    viewportH: number
+  ): { x: number; y: number; tx: number; ty: number } {
+    const wx = (sx - viewportW / 2) / this.zoom + this.camX - this.originX;
+    const wy = (sy - viewportH / 2) / this.zoom + this.camY - this.originY - TILE_H / 2;
+    const x = (wx / (TILE_W / 2) + wy / (TILE_H / 2)) / 2;
+    const y = (wy / (TILE_H / 2) - wx / (TILE_W / 2)) / 2;
+    return { x, y, tx: Math.floor(x), ty: Math.floor(y) };
+  }
+
   worldPxToScreen(
     px: number,
     py: number,
@@ -399,6 +416,77 @@ export class IsometricRenderer {
       sx: (px - this.camX) * this.zoom + viewportW / 2,
       sy: (py - this.camY) * this.zoom + viewportH / 2,
     };
+  }
+
+  /**
+   * Hit-test units in screen space against their actual rendered sprite center
+   * (including TILE_H / 2 ground offset and body height), selecting the closest match.
+   */
+  pickUnitAtScreen(
+    sx: number,
+    sy: number,
+    viewportW: number,
+    viewportH: number,
+    predicate: (u: UnitEntity) => boolean,
+    paddingPx = 10
+  ): UnitEntity | null {
+    let best: UnitEntity | null = null;
+    let bestDist = Number.POSITIVE_INFINITY;
+    for (const u of this.sim.units) {
+      if (!predicate(u)) continue;
+      const spec = UNIT_SPECS[u.type];
+      const ps = this.sim.getPlayer(u.playerId);
+      const isHover = u.type === 'special' && ps?.config.nation === 'haavk';
+      const hoverLift = isHover ? 6 : 0;
+      const bodyCenterOffset = spec.isInfantry ? 7 : 10 + hoverLift;
+      const p = this.tileToWorldPx(u.x, u.y);
+      const sp = this.worldPxToScreen(p.px, p.py + TILE_H / 2 - bodyCenterOffset, viewportW, viewportH);
+      const rx = (spec.isInfantry ? 13 : 24) * this.zoom + paddingPx;
+      const ry = (spec.isInfantry ? 16 : 20) * this.zoom + paddingPx;
+      const nx = (sx - sp.sx) / rx;
+      const ny = (sy - sp.sy) / ry;
+      const normDist = nx * nx + ny * ny;
+      if (normDist <= 1 && normDist < bestDist) {
+        bestDist = normDist;
+        best = u;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Hit-test buildings using both footprint diamond and raised structure silhouette.
+   */
+  pickBuildingAtScreen(
+    sx: number,
+    sy: number,
+    viewportW: number,
+    viewportH: number,
+    predicate: (b: BuildingEntity) => boolean
+  ): BuildingEntity | null {
+    const world = this.screenToTile(sx, sy, viewportW, viewportH);
+    const ground = this.screenToGroundTile(sx, sy, viewportW, viewportH);
+    let best: BuildingEntity | null = null;
+    let bestSort = -Infinity;
+    for (const b of this.sim.buildings) {
+      if (!predicate(b)) continue;
+      const inFootprint =
+        (world.tx >= b.tx && world.tx < b.tx + b.size && world.ty >= b.ty && world.ty < b.ty + b.size) ||
+        (ground.tx >= b.tx && ground.tx < b.tx + b.size && ground.ty >= b.ty && ground.ty < b.ty + b.size);
+      let inRoof = false;
+      if (!inFootprint) {
+        const p = this.tileToWorldPx(b.tx + b.size / 2, b.ty + b.size / 2);
+        const sp = this.worldPxToScreen(p.px, p.py - 12, viewportW, viewportH);
+        const halfW = (b.size * TILE_W * 0.42) * this.zoom;
+        const halfH = (b.size * TILE_H * 0.48 + 18) * this.zoom;
+        inRoof = Math.abs(sx - sp.sx) <= halfW && Math.abs(sy - sp.sy) <= halfH;
+      }
+      if ((inFootprint || inRoof) && b.tx + b.ty + b.size > bestSort) {
+        bestSort = b.tx + b.ty + b.size;
+        best = b;
+      }
+    }
+    return best;
   }
 
   focusOnPlayer(playerId: number) {
